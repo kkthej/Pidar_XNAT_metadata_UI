@@ -31,8 +31,8 @@ plugins {
 //       For example, if a group at Miskatonic University developed a plugin, the
 //       group might be "edu.miskatonic.imaging.xnat".
 group "org.nrg.xnatx.plugins"
-version "1.0.0-SNAPSHOT"
-description "XNAT Template Plugin for XNAT 1.9"
+version "1.0"
+description "Pidar Metadata Plugin for XNAT 1.9"
 
 // TODO: This provides access to all of these repositories for dependency resolution.
 repositories {

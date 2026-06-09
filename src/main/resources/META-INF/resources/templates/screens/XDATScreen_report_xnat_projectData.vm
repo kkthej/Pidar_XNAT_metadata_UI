@@ -1,0 +1,336 @@
+#* @vtlvariable name="turbineUtils" type="org.nrg.xdat.turbine.utils.TurbineUtils" *#
+#* @vtlvariable name="escUtils" type="org.apache.commons.text.StringEscapeUtils" *#
+#set($project=$om)
+<script language="javascript">
+    var server = "$content.getURI("images")/";
+    var user_email = "$user.getEmail()";
+</script>
+#set($subject_count=$project.getSubjectCount())
+#if($om.getStudyprotocol().size() >= 1)
+    #set($protocol=$om.getStudyprotocol().get(0))
+#end
+##	<STYLE>
+##	 TABLE.dataTable{
+##	   cellpadding:0;
+##	   cellspacing:0;
+##	   width:100%;
+##	   border:0;
+##	 }
+##	 TR.resultsHEADER{
+##	   background-color:#FFFFFF;
+##	 }
+##	</STYLE>
+<div id="project-page" class="yui-skin-sam" style="position: relative;">
+
+##    <div id="tp_fm" style="display:none"></div>
+    #addCustomScreens($om.getXSIType() "report/alerts")
+    #addCustomScreens($om.getXSIType() "report/errors")
+    #addGlobalCustomScreens("search/plugins/pre")
+
+    <h2 class="edit_header1" style="">#escapeCleanHTML($!item.getStringProperty("xnat:projectData/name"))</h2>
+
+    ## Create a catchall permissions check for all user types that can edit and delete the project, and use that for all future checks to hide or show features in the UI.
+    #set ($canEditOrDeleteProject = $data.getSession().getAttribute("userHelper").isOwner($project.getId()) || $data.getSession().getAttribute("userHelper").canDelete($project))
+
+    #if($canEditOrDeleteProject && !$data.getSession().getAttribute("userHelper").isOwner($project.getId()) && !$turbineUtils.isSiteAdmin($user))
+        <div class="warning" style="margin-bottom: 1em"><strong>Note:</strong> You have the ability to view and administer data in this project and all projects because your account has the "Data Admin" role. You are not an explicit Project Owner in this project nor are you a site wide administrator, but this other role does give you this increased access. Please tread lightly.</div>
+        <div class="clearfix clear"></div>
+    #end
+
+    #if($data.getSession().getAttribute("userHelper").canRead("xnat:subjectData/project","$project.getId()"))
+        <script type="text/javascript" src="$content.getURI("scripts/yui/build/resize/resize-beta-min.js")"></script>
+        <script type="text/javascript" src="$content.getURI("scripts/yui/build/layout/layout-beta-min.js")"></script>
+        <script type="text/javascript" src="$content.getURI("scripts/generated/xdat_stored_search.js")"></script>
+        <script type="text/javascript" src="$content.getURI("scripts/generated/xdat_search_field.js")"></script>
+        <script type="text/javascript" src="$content.getURI("scripts/generated/xdat_criteria.js")"></script>
+        <script type="text/javascript" src="$content.getURI("scripts/generated/xdat_criteria_set.js")"></script>
+        <script type="text/javascript" src="$content.getURI("scripts/search/tabManager.js")"></script>
+        <script type="text/javascript" src="$content.getURI("scripts/search/saveSearch.js")"></script>
+        <script type="text/javascript" src="$content.getURI("scripts/search/searchManager.js")"></script>
+        <script type="text/javascript" src="$content.getURI("scripts/search/dataTableSearch.js")"></script>
+        <script type="text/javascript" src="$content.getURI("scripts/search/dataTableStoredSearch.js")"></script>
+        <script type="text/javascript" src="$content.getURI("scripts/yui/xnat_loader.js")"></script>
+        <!-- BEGIN SET AND PARSE SUMMARY TABS -->
+        #addCustomScreens($om.getXSIType() "report/preContent")
+        #set($summary_tabs=$turbineUtils.getTemplateName("_summary_tabs","xnat:projectData",$project.getId()))
+        #parse($turbineUtils.getTemplateName("_summary_tabs","xnat:projectData",$project.getId()))
+        <!-- END SET AND PARSE SUMMARY TABS -->
+
+
+        #parse($turbineUtils.getTemplateName("_actions_box","xnat:projectData",$project.getId()))
+
+        <div class="clear"></div>
+        <br>
+
+        <!-- metadata display-->
+
+#set($projectId = $om.getId())
+
+#set($dataUri = "/data")
+#if($content)
+  #set($dataUri = $content.getURI('data'))
+#end
+
+#set($listUrl = "${dataUri}/projects/${projectId}/resources/metadata/files?format=json")
+
+
+
+
+<div class="xnat-panel" style="margin:10px 0 18px 0; max-width: 700px;">
+  <div class="xnat-panel-heading">
+    <h3 class="xnat-panel-title"> Metadata from PIDAR</h3>
+  </div>
+  <div class="xnat-panel-body">
+    <div id="pidar-json-loading">Loading metadata…</div>
+    <div id="pidar-json-error" class="error" style="display:none;"></div>
+    <div id="pidar-json-content" style="display:none;"></div>
+  </div>
+</div>
+
+<script>
+(function bootPidarPanel() {
+
+
+  // RUN ONCE guard (prevents double-init issues)
+    if (window.__pidarPanelLoaded) return;
+    window.__pidarPanelLoaded = true;
+
+    // safety: if the panel isn't on the page, do nothing
+
+  var loading = document.getElementById("pidar-json-loading");
+  var errorEl = document.getElementById("pidar-json-error");
+  var content = document.getElementById("pidar-json-content");
+  if (!loading || !errorEl || !content) return;
+
+  var listUrl = "$!escUtils.escapeEcmaScript($listUrl)";
+
+
+  function showMessage(msg){
+    loading.style.display = "none";
+    errorEl.style.display = "none";
+    content.style.display = "block";
+    content.innerHTML = "<em>" + esc(msg) + "</em>";
+  }
+
+  function showError(msg){
+    loading.style.display = "none";
+    errorEl.style.display = "block";
+    errorEl.textContent = msg;
+  }
+
+  function esc(s) {
+    return String(s)
+      .replace(/&/g,"&amp;")
+      .replace(/</g,"&lt;")
+      .replace(/>/g,"&gt;")
+      .replace(/"/g,"&quot;")
+      .replace(/'/g,"&#39;");
+  }
+
+  // CSV parsing (handles commas + quoted values)
+  function parseCsv(text) {
+    var rows = [];
+    var row = [];
+    var cur = "";
+    var inQuotes = false;
+
+    for (var i = 0; i < text.length; i++) {
+      var c = text[i];
+
+      if (inQuotes) {
+        if (c === '"' && text[i+1] === '"') { cur += '"'; i++; }
+        else if (c === '"') { inQuotes = false; }
+        else { cur += c; }
+      } else {
+        if (c === '"') inQuotes = true;
+        else if (c === ',') { row.push(cur); cur = ""; }
+        else if (c === '\n') { row.push(cur); rows.push(row); row = []; cur = ""; }
+        else if (c === '\r') { /* ignore */ }
+        else { cur += c; }
+      }
+    }
+    row.push(cur);
+    rows.push(row);
+    return rows;
+  }
+
+  // Your exact keys (from your JSON)
+  var FIELD_MAP = [
+    ["Dataset ID",        "Dataset: Dataset ID"],
+    ["Species",           "In Vivo: Species"],
+    ["Organ/Tissue",      "In Vivo: Organ/Tissue"],
+    ["Disease Model",     "In Vivo: Disease model"],
+    ["Imaging Modality",  "Study Component: Imaging modality"],
+    ["Sample Size",       "In Vivo: Sample size"]
+  ];
+
+ function renderKeyValues(obj) {
+   var html = "<div style='max-width:650px'>";
+
+   var datasetId = (obj["Dataset: Dataset ID"] || "").toString().trim();
+
+   FIELD_MAP.forEach(function(pair){
+     var label = pair[0];
+     var key   = pair[1];
+     var val   = obj[key];
+
+     if (val === undefined || val === null || val === "") return;
+
+     html += "<div style='margin:4px 0'>" +
+             "<span style='font-weight:700'>" + esc(label) + ":</span> " +
+             "<span>" + esc(val) + "</span>" +
+             "</div>";
+   });
+
+   if (datasetId && /^[0-9]+$/.test(datasetId)) {
+     var pidarUrl = "https://pidar.hpc4ai.unito.it/Datasets/Details/" + datasetId;
+
+     html += "<div style='margin-top:12px'>" +
+             "<span class='yui-button yui-link-button'>" +
+               "<span class='first-child'>" +
+                 "<a tabindex='0' href='" + esc(pidarUrl) + "' " +
+                    "target='_blank' rel='noopener noreferrer'>" +
+                    "Link to PIDAR" +
+                 "</a>" +
+               "</span>" +
+             "</span>" +
+             "</div>";
+
+   }
+
+   html += "</div>";
+
+   content.innerHTML = html;
+   loading.style.display = "none";
+   errorEl.style.display = "none";
+   content.style.display = "block";
+ }
+
+
+  function pickNewestByExt(files, ext) {
+    var ex = String(ext).toLowerCase();
+    var matches = files.filter(function(f){
+      var name = f.Name || f.name || "";
+      return String(name).toLowerCase().endsWith(ex);
+    });
+    if (!matches.length) return null;
+
+    matches.sort(function(a,b){
+      var da = a.last_modified || a.lastModified || a.modified || a.date || "";
+      var db = b.last_modified || b.lastModified || b.modified || b.date || "";
+      if (da && db) return String(db).localeCompare(String(da));
+      var na = (a.Name || a.name || "").toString();
+      var nb = (b.Name || b.name || "").toString();
+      return nb.localeCompare(na);
+    });
+
+    return matches[0];
+  }
+
+  function fileUrlFromName(filename) {
+    return listUrl.replace("/files?format=json", "/files/" + encodeURIComponent(filename));
+  }
+
+  function csvToObject(csvText) {
+    var rows = parseCsv(csvText);
+    if (!rows.length) throw new Error("CSV is empty");
+
+    var headers = rows[0].map(function(h){ return (h || "").trim(); });
+    if (rows.length < 2) throw new Error("CSV has headers but no data rows");
+
+    var firstRow = rows[1];
+    var obj = {};
+    for (var i=0; i<headers.length; i++){
+      obj[headers[i]] = (firstRow[i] || "").trim();
+    }
+    return obj;
+  }
+
+  // 1) list files
+  fetch(listUrl, { credentials: "same-origin" })
+    .then(function(r){
+      if (!r.ok) throw new Error("HTTP " + r.status + " listing metadata files");
+      return r.json();
+    })
+    .then(function(listJson){
+      var files = (listJson && listJson.ResultSet && listJson.ResultSet.Result) ? listJson.ResultSet.Result : [];
+      if (!files.length) {
+        showMessage("No Metadata");
+        return null;
+      }
+
+      // Prefer newest CSV, else newest JSON
+      var csv = pickNewestByExt(files, ".csv");
+      if (csv) return { kind: "csv", name: (csv.Name || csv.name) };
+
+      var json = pickNewestByExt(files, ".json");
+      if (json) return { kind: "json", name: (json.Name || json.name) };
+
+      showMessage("No Metadata");
+      return null;
+    })
+    .then(function(choice){
+      if (!choice) return;
+
+      var url = fileUrlFromName(choice.name);
+
+      if (choice.kind === "csv") {
+        return fetch(url, { credentials: "same-origin" })
+          .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status + " fetching CSV"); return r.text(); })
+          .then(function(csvText){ renderKeyValues(csvToObject(csvText)); });
+      }
+
+      // json
+      return fetch(url, { credentials: "same-origin" })
+        .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status + " fetching JSON"); return r.json(); })
+        .then(function(data){
+          var obj = Array.isArray(data) ? (data[0] || {}) : (data || {});
+          renderKeyValues(obj);
+        });
+    })
+    .catch(function(e){
+      showError("PIDAR panel error: " + e.message);
+    });
+// Defer execution until XNAT/YUI is ready
+if (window.XNAT && XNAT.app && typeof XNAT.app.ready === "function") {
+  XNAT.app.ready(function(){ setTimeout(bootPidarPanel, 200); });
+} else if (window.jQuery) {
+  jQuery(function(){ setTimeout(bootPidarPanel, 0); });
+} else {
+  document.addEventListener("DOMContentLoaded", function(){ setTimeout(bootPidarPanel, 0); });
+}
+})();
+
+</script>
+
+
+
+
+        #addCustomScreens($om.getXSIType() "report/preData")
+
+        #parse($turbineUtils.getTemplateName("_bundle_tabs","xnat:projectData",$project.getId()))
+
+
+
+        #addCustomScreens($om.getXSIType() "report/postData")
+    	#addGlobalCustomScreens("search/plugins/post")
+    #else
+        <!--can't read data-->
+
+        #parse($turbineUtils.getTemplateName("_summary_tabs","xnat:projectData",$project.getId()))
+
+        <div class="clearfix clear" style="margin-bottom: 2em"></div>
+        <div class="error">
+            <p><strong>Security Warning</strong></p>
+            <p>
+                Your account has not been granted access to this $displayManager.getSingularDisplayNameForProject().toLowerCase()'s data. If you would like to view this data, you will need to request access.
+                <a href="$link.setPage("RequestProjectAccess.vm").addPathInfo("project","$!{project.getId()}").addPathInfo("popup","$!popup")" class="btn1">
+                    #if($user.isGuest()) Log In And #end Request Access
+                </a>
+            </p>
+        </div>
+
+
+    #end
+    <DIV ID="temp_display"></DIV>
+</div>
