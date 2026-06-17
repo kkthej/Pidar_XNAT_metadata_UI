@@ -1,46 +1,90 @@
-# XNAT TemplatePlugin #
+# PIDAR Metadata Plugin for XNAT
 
-This is the XNAT Template Plugin. It provides a basic XNAT plugin project that you can use 
-as a basis for creating your own custom plugins. It includes examples of most basic XNAT plugin
-functions. You should keep and expand the parts you need and remove those you don't.
+An XNAT 1.9 plugin that adds a **"Metadata from PIDAR"** panel to the project report page, automatically pulling and displaying key metadata fields from a CSV or JSON file stored in each project's resources — with a direct link back to the corresponding dataset on [PIDAR](https://pidar.hpc4ai.unito.it/).
 
-> **Note:** Search throughout your new plugin project for the string "TODO:". This has been added
- in comments throughout the template project to help you find areas you may need to modify or 
- remove for your particular plugin project. Once you have created your own plugin project from
- this template, you can remove all of the "TODO:" comments. 
+## What it does
 
-> **Note:** This plugin is not really meant to be built and run inside of XNAT. You _can_ build it, but
- the results may not be what you expect. Instead, this is meant as a starting point for developing a
- new plugin. Once you've implemented your own functionality in the plugin, you should replace the
- contents of this README with your own documentation. You can then build and deploy your plugin using 
- the build described above. 
+This plugin overrides XNAT's default project report screen (`XDATScreen_report_xnat_projectData.vm`) to inject a metadata summary panel directly on the project landing page. When a user opens a project in XNAT, the panel:
 
-# Building #
+1. Looks for files in the project's `metadata` resource folder (`/data/projects/{projectId}/resources/metadata/files`).
+2. Prefers the newest `.csv` file; if none exists, falls back to the newest `.json` file.
+3. Parses the file and extracts a fixed set of fields.
+4. Renders them as simple label/value rows in the panel.
+5. If a numeric Dataset ID is found, adds a **"Link to PIDAR"** button pointing to `https://pidar.hpc4ai.unito.it/Datasets/Details/{id}`.
 
-To build the XNAT template plugin:
+If no metadata file is present, the panel shows "No Metadata." If the file can't be fetched or parsed, an error message is shown instead.
 
-1. If you haven't already, clone this repository and cd to the newly cloned folder.
-1. Build the plugin: `./gradlew xnatDataBuilder xnatPluginJar` (on Windows, you can use the batch file: `gradlew.bat jar`). This should build the plugin in the file **build/libs/xnat-template-plugin-1.0.0-SNAPSHOT-xpl.jar** (the version may differ based on updates to the code).
-1. Copy the plugin jar to your plugins folder: `cp build/libs/xnat-template-plugin-1.0.0-SNAPSHOT-xpl.jar /data/xnat/home/plugins`
+## Fields displayed
 
-You'll end up repeating the second step pretty frequently. You can clean out the `build` folder with the `clean` task, which can be run on its own or with other tasks. For example, as separate tasks:
+The panel looks for these exact keys in the metadata file and shows only the ones that are present and non-empty:
 
-```
-./gradlew clean
-./gradlew xnatDataBuilder xnatPluginJar
-```
+| Displayed Label    | Expected Key in CSV/JSON                |
+|---------------------|------------------------------------------|
+| Dataset ID           | `Dataset: Dataset ID`                    |
+| Species              | `In Vivo: Species`                       |
+| Organ/Tissue         | `In Vivo: Organ/Tissue`                  |
+| Disease Model        | `In Vivo: Disease model`                 |
+| Imaging Modality     | `Study Component: Imaging modality`      |
+| Sample Size          | `In Vivo: Sample size`                   |
 
-You can also combine these into a single command:
+**Key names must match exactly** (including capitalization and punctuation) for a field to be picked up.
 
-```
-./gradlew clean xnatDataBuilder xnatPluginJar
-```
+### CSV format
 
-Also, [build.gradle](build.gradle) includes this statement:
+A single header row followed by one data row, e.g.:
 
-```
-compileJava.dependsOn project.tasks["xnatDataBuilder"]
+```csv
+Dataset: Dataset ID,In Vivo: Species,In Vivo: Organ/Tissue,In Vivo: Disease model,Study Component: Imaging modality,In Vivo: Sample size
+1042,Mouse,Brain,Glioblastoma,MRI,12
 ```
 
-That means that any task that depends on `compileJava` (which any of the `jar` tasks do) automatically triggers `xnatDataBuilder` as well, so running `xnatPluginJar` ends up running `xnatDataBuilder` automatically. You may still want to run `xnatDataBuilder` on its own sometimes, just to inspect any code that's generated from your data-type schemas.
+### JSON format
 
+A single object, or an array containing one object, with the same keys:
+
+```json
+{
+  "Dataset: Dataset ID": "1042",
+  "In Vivo: Species": "Mouse",
+  "In Vivo: Organ/Tissue": "Brain",
+  "In Vivo: Disease model": "Glioblastoma",
+  "Study Component: Imaging modality": "MRI",
+  "In Vivo: Sample size": "12"
+}
+```
+
+Only the first row (CSV) or first object (JSON array) is used — the panel always shows a single dataset's metadata per project.
+
+## Installation
+
+1. Build or download the plugin jar: `pidar-metadata-plugin-1.0-xpl.jar`.
+2. Copy it into your XNAT instance's plugins directory, e.g.:
+   ```bash
+   cp pidar-metadata-plugin-1.0-xpl.jar /data/xnat/home/plugins/
+   ```
+3. Restart XNAT (Tomcat) so the plugin is picked up:
+   ```bash
+   systemctl restart tomcat9
+   ```
+4. Confirm it loaded by checking **Administer → Plugin Settings** in the XNAT UI, or by checking the Tomcat logs for `pidarMetadataPlugin`.
+
+## Usage
+
+For each project where you want metadata displayed:
+
+1. Go to the project in XNAT.
+2. Open **Manage Files** and create (or use) a resource folder named exactly `metadata`.
+3. Upload a CSV or JSON file following the format above into that folder.
+4. Reload the project's main page — the **Metadata from PIDAR** panel will appear automatically below the project summary tabs and fetch the file's contents.
+
+No further configuration is required; the panel is read-only and updates automatically whenever the metadata file in that folder changes (it always picks the most recently modified one).
+
+## Requirements
+
+- XNAT 1.9.x
+- The logged-in user must have read access to the project's resources (the panel fetches data using the user's existing XNAT session/credentials).
+
+## Notes
+
+- This plugin is based on the [xnat-template-plugin](https://bitbucket.org/xnatx/xnat-template-plugin) starter structure; the plugin class itself (`XnatTemplatePlugin`) is intentionally minimal — all the logic lives in the overridden Velocity template.
+- Built and tested against XNAT 1.9.0.
